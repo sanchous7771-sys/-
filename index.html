@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Учёт рейсов ПГС</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2196F3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('service-worker.js')
+    .then(() => console.log('Service Worker зарегистрирован'))
+    .catch(err => console.error('SW ошибка:', err));
+}
+</script>
+<style>
+    body { font-family: Arial, sans-serif; padding: 20px; background: #f0f2f5; }
+    h1 { color: #333; margin-bottom: 20px; text-align: center; }
+    .panel { display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; }
+    .panel div { background: linear-gradient(135deg,#ffffff,#e3f2fd); padding: 15px; border-radius: 12px; flex: 1 1 200px; min-width: 180px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); transition: transform 0.2s; }
+    .panel div:hover { transform: translateY(-3px); }
+    .panel div span { font-weight: bold; display: block; margin-top: 5px; font-size: 1.1em; }
+    button { padding: 10px 15px; margin: 5px; border: none; border-radius: 6px; cursor: pointer; transition: transform 0.15s, box-shadow 0.15s; }
+    button:hover { transform: scale(1.05); box-shadow: 0 3px 8px rgba(0,0,0,0.2); }
+    .btn { background: #4CAF50; color: white; }
+    .btn-red { background: #f44336; color: white; }
+    .btn-blue { background: #2196F3; color: white; }
+    .form-group { display: none; margin-top: 10px; background: white; padding: 15px; border-radius: 10px; box-shadow: 0 3px 8px rgba(0,0,0,0.1); }
+    .form-group input { padding: 5px; margin-right: 5px; border-radius: 4px; border: 1px solid #ccc; }
+    table { width: 100%; border-collapse: collapse; background: white; margin-top: 20px; border-radius: 10px; overflow: hidden; box-shadow: 0 3px 8px rgba(0,0,0,0.1); }
+    th, td { border: 1px solid #ddd; padding: 10px; text-align: center; }
+    th { background: #2196F3; color: white; }
+    #notify { padding: 8px; margin-top: 10px; border-radius: 5px; display: none; background: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
+    #coords { cursor: pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+<h1>Автоматический учёт рейсов ПГС</h1>
+<div class="panel">
+    <div>Зона выгрузки: <span id="unloadZone">не задано</span></div>
+    <div>Экскаватор: <span id="excZone">не задано</span></div>
+    <div>Текущие координаты: <span id="coords">нет данных</span></div>
+    <div>Статус: <span id="status">Ожидание...</span></div>
+    <div>Счётчик рейсов: <span id="counter">0</span></div>
+    <div>Общий километраж: <span id="kmTotal">0</span> км</div>
+</div>
+<button class="btn" onclick="toggleForm()">Настройка зон</button>
+<div class="form-group" id="zoneForm">
+    <input type="text" id="zoneName" placeholder="Название точки">
+    <input type="number" id="zoneLat" placeholder="Широта">
+    <input type="number" id="zoneLon" placeholder="Долгота">
+    <button class="btn" onclick="saveZone()">💾 Сохранить точку</button>
+    <br><br>
+    <label>Выбрать из сохранённых точек:</label>
+    <select id="savedZonesSelect"></select>
+    <button class="btn" onclick="applySavedZone('unload')">📍 Установить зону выгрузки</button>
+    <button class="btn" onclick="applySavedZone('exc')">📍 Установить экскаватор</button>
+</div>
+<div id="notify"></div>
+<table>
+    <thead>
+        <tr>
+            <th>№ рейса</th>
+            <th>Время загрузки</th>
+            <th>Время выгрузки</th>
+            <th>Длительность</th>
+            <th>Км</th>
+        </tr>
+    </thead>
+    <tbody id="tripTable"></tbody>
+</table>
+<button class="btn-blue" onclick="downloadData()">⬇️ Выгрузить историю</button>
+<button class="btn-red" onclick="resetDay()">🔄 Сбросить дневной счётчик и километраж</button>
+<script>
+let data = { unloadZone: null, excZone: null, trips: 0, tripData: [], kmTotal: 0, lastPoint: null, enRoute: false, currentLat: null, currentLon: null };
+let savedZones = [{name: "угол возле подъема", lat: 56.081522, lon: 93.201198}];
+function saveData(){localStorage.setItem('pgsData',JSON.stringify(data));}
+function loadData(){const s=localStorage.getItem('pgsData');if(s){data=JSON.parse(s);updateUI();}}
+function notify(msg){const n=document.getElementById('notify');n.innerText=msg;n.style.display='block';setTimeout(()=>n.style.display='none',3000);}
+function toggleForm(){const f=document.getElementById('zoneForm');f.style.display=f.style.display==='none'?'block':'none';}
+function updateUI(){document.getElementById('counter').innerText=data.trips;document.getElementById('kmTotal').innerText=data.kmTotal.toFixed(2);document.getElementById('unloadZone').innerText=data.unloadZone?`${data.unloadZone.name} (${data.unloadZone.lat.toFixed(6)}, ${data.unloadZone.lon.toFixed(6)})`:'не задано';document.getElementById('excZone').innerText=data.excZone?`${data.excZone.name} (${data.excZone.lat.toFixed(6)}, ${data.excZone.lon.toFixed(6)})`:'не задано';renderTripTable();}
+function renderTripTable(){const tbody=document.getElementById('tripTable');tbody.innerHTML='';data.tripData.forEach((t,i)=>{let dur='—';if(t.loadTime && t.unloadTime){const d=(t.unloadTime-t.loadTime)/1000;const h=Math.floor(d/3600), m=Math.floor((d%3600)/60), s=Math.floor(d%60);dur=`${h}ч ${m}м ${s}с`;}tbody.innerHTML+=`<tr><td>${i+1}</td><td>${t.loadTime?new Date(t.loadTime).toLocaleTimeString():'—'}</td><td>${t.unloadTime?new Date(t.unloadTime).toLocaleTimeString():'—'}</td><td>${dur}</td><td>${t.km?t.km.toFixed(2):0}</td></tr>`;});}
+function updateSavedZonesSelect() {const sel = document.getElementById('savedZonesSelect');sel.innerHTML = '';savedZones.forEach((z, i) => {const opt = document.createElement('option');opt.value = i;opt.innerText = `${z.name} (${z.lat.toFixed(6)}, ${z.lon.toFixed(6)})`;sel.appendChild(opt);});}
+function saveZone() {const name = document.getElementById('zoneName').value;const lat = parseFloat(document.getElementById('zoneLat').value);const lon = parseFloat(document.getElementById('zoneLon').value);if (!name || isNaN(lat) || isNaN(lon)) { notify('Введите корректные данные!'); return; }savedZones.push({name, lat, lon});updateSavedZonesSelect();notify(`Точка "${name}" сохранена`);}
+function applySavedZone(type) {const sel = document.getElementById('savedZonesSelect');const z = savedZones[sel.value];if (!z) return;if (type === 'unload') { data.unloadZone = {...z}; notify('Зона выгрузки установлена'); }else { data.excZone = {...z}; notify('Экскаватор установлен'); }saveData();updateUI();}
+function getDistance(lat1,lon1,lat2,lon2){const R=6371e3; const φ1=lat1*Math.PI/180, φ2=lat2*Math.PI/180;const Δφ=(lat2-lat1)*Math.PI/180, Δλ=(lon2-lon1)*Math.PI/180;const a=Math.sin(Δφ/2)**2+Math.cos(φ1)*Math.cos(φ2)*Math.sin(Δλ/2)**2;const c=2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));return (R*c)/1000;}
+const THRESH=0.03;
+function startTracking(){navigator.geolocation.watchPosition(pos=>{const lat=pos.coords.latitude, lon=pos.coords.longitude;data.currentLat = lat;data.currentLon = lon;document.getElementById('coords').innerText=`${lat.toFixed(6)}, ${lon.toFixed(6)}`;if(!data.unloadZone||!data.excZone){document.getElementById('status').innerText='Ожидание установки зон...'; return;}const distExc=getDistance(lat,lon,data.excZone.lat,data.excZone.lon);const distUnload=getDistance(lat,lon,data.unloadZone.lat,data.unloadZone.lon);const statusElem=document.getElementById('status');if(distExc<THRESH){statusElem.innerText='У экскаватора'; statusElem.style.color='green';if(!data.enRoute){data.enRoute=true; data.lastPoint={lat,lon,time:Date.now()}; data.tripData.push({loadTime:Date.now(),unloadTime:null,km:0}); saveData();}}else if(distUnload<THRESH){statusElem.innerText='Выгружаем'; statusElem.style.color='red';if(data.enRoute){const t=data.tripData[data.tripData.length-1];t.unloadTime=Date.now();t.km+=getDistance(lat,lon,data.lastPoint.lat,data.lastPoint.lon);data.kmTotal+=t.km;data.trips++; data.enRoute=false; saveData(); updateUI();}}else if(data.enRoute){statusElem.innerText='В пути на выгрузку'; statusElem.style.color='orange';}else{statusElem.innerText='Едем на загрузку'; statusElem.style.color='gray';}},err=>console.log(err),{enableHighAccuracy:true, maximumAge:1000});}
+function resetDay(){if(confirm('Вы точно хотите сбросить счетчик рейсов и километраж за день?')){data.trips=0; data.kmTotal=0;saveData();updateUI();notify('Дневной счётчик и километраж сброшены!');}}
+function downloadData(){const blob=new Blob([JSON.stringify(data.tripData,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a'); a.href=url; a.download='trip_history.json'; a.click();URL.revokeObjectURL(url);}
+document.getElementById('coords').addEventListener('click', ()=>{if (data.currentLat && data.currentLon) {if (confirm("Использовать текущее местоположение как Зону выгрузки?")) {data.unloadZone = {name:"Текущая точка", lat:data.currentLat, lon:data.currentLon};notify("Зона выгрузки установлена по текущим координатам");} else if (confirm("Использовать текущее местоположение как Экскаватор?")) {data.excZone = {name:"Текущая точка", lat:data.currentLat, lon:data.currentLon};notify("Экскаватор установлен по текущим координатам");}saveData();updateUI();} else {notify("Координаты ещё не получены");}});
+loadData();updateSavedZonesSelect();startTracking();
+</script>
+</body>
+</html>
